@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Distraction Redirects</title>
+<style>
+  body{margin:0;width:300px;padding:14px;background:#14161a;color:#e8eaed;font:14px/1.5 "Segoe UI",Tahoma,Arial,sans-serif}
+  h1{margin:0 0 8px;font-size:13px;font-weight:600;color:#9aa0a6}
+  .bal{display:flex;align-items:baseline;gap:6px;margin-bottom:6px}
+  .bal b{font-size:34px;line-height:1;color:#8ab4f8}
+  #status{min-height:20px;margin-bottom:10px;color:#bdc1c6}
+  #status.open{color:#81c995}
+  #status.locked{color:#f28b82}
+  .row{display:flex;gap:6px;margin-bottom:10px}
+  input{flex:1;min-width:0;padding:7px 8px;border:1px solid #3c4043;border-radius:6px;background:#202124;color:inherit;font:inherit}
+  input.code{font-family:Consolas,monospace;text-transform:uppercase;direction:ltr;text-align:left}
+  input.mins{flex:0 0 70px;direction:ltr;text-align:center}
+  button{padding:7px 10px;border:0;border-radius:6px;background:#8ab4f8;color:#14161a;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+  button:disabled{opacity:.4;cursor:default}
+  button.alt{background:#81c995}
+  #msg{min-height:20px;font-size:12px}
+  #msg.ok{color:#81c995}
+  #msg.bad{color:#f28b82}
+  label{display:block;margin-bottom:4px;font-size:12px;color:#9aa0a6}
+  #deals{margin-bottom:10px;font-size:13px;color:#bdc1c6}
+  #deals div{padding:4px 0;border-bottom:1px solid #2a2d31}
+  #deals .late{color:#f28b82}
+  #groups{margin-bottom:6px}
+  #groups label{display:inline-block;margin:0 0 4px 12px;font-size:13px;color:#e8eaed;cursor:pointer}
+  input[type=checkbox]{flex:none;width:auto;padding:0;vertical-align:middle}
+</style>
+</head>
+<body>
+  <h1>رصيد الوقت</h1>
+  <div class="bal"><b id="bal">0</b><span>دقيقة</span></div>
+  <div id="status">جاري التحميل...</div>
+
+  <label>صفقات معلّقة (مستنية مكافأتها)</label>
+  <div id="deals">—</div>
+
+  <label for="deal">كود الصفقة (D...)</label>
+  <div class="row">
+    <input id="deal" class="code" type="text" maxlength="30" autocomplete="off" spellcheck="false" placeholder="D98-0548-...">
+    <button id="redeemDeal">سجّل</button>
+  </div>
+
+  <label for="reward">كود المكافأة (R...)</label>
+  <div class="row">
+    <input id="reward" class="code" type="text" maxlength="30" autocomplete="off" spellcheck="false" placeholder="R98-....-....">
+    <button id="redeemReward">استلم</button>
+  </div>
+
+  <label>افتح أي موقع محجوب</label>
+  <div id="groups"></div>
+  <label for="mins">عدد الدقايق من الرصيد</label>
+  <div class="row">
+    <input id="mins" class="mins" type="number" min="1" max="240">
+    <button id="spend" class="alt">افتح</button>
+  </div>
+
+  <label>League of Legends</label>
+  <div class="row">
+    <span id="gameInfo" style="flex:1;font-size:13px;color:#bdc1c6"></span>
+    <button id="play" class="alt">العب ماتش</button>
+  </div>
+
+  <div id="msg"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

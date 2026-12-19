@@ -16,3 +16,5 @@ if (Test-Path $script:DataDir) { Remove-Item $script:DataDir -Recurse -Force }
 
 Write-Host 'HostsGuard removed: task deleted, hosts file cleaned, data folder deleted.'
 Write-Host 'If you loaded the browser extension, remove it from the extensions page too.'
+
+Unregister-ScheduledTask -TaskName 'GameGuard' -Confirm:$false -ErrorAction SilentlyContinue

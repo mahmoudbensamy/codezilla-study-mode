@@ -40,3 +40,21 @@ function Write-Hosts {
     param([System.Collections.Generic.List[string]]$Lines)
     Invoke-Retry { [IO.File]::WriteAllLines($script:HostsPath, $Lines.ToArray(), $script:Utf8NoBom) } | Out-Null
 }
+
+# Reads a blocked-domains file: one domain per line, '#' lines ignored. May return an empty list.
+function Read-DomainList {
+    param([string]$File)
+    return ,@(Get-Content $File | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+}
+
+# Appends the managed block (IPv4 and IPv6 entry per domain) to a list of hosts lines.
+function Add-HostsBlock {
+    param([System.Collections.Generic.List[string]]$Lines, [string[]]$Domains)
+    $Lines.Add('')
+    $Lines.Add($script:BlockBegin)
+    foreach ($d in $Domains) {
+        $Lines.Add("0.0.0.0 $d")
+        $Lines.Add(":: $d")
+    }
+    $Lines.Add($script:BlockEnd)
+}

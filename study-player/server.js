@@ -15,19 +15,24 @@ const HOST_HEADER = "127.0.0.1:8765";
 const HOSTS_FILE = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "drivers", "etc", "hosts");
 const DATA_DIR = path.join(process.env.ProgramData || "C:\\ProgramData", "HostsGuard");
 const BLOCK_BEGIN = "# >>> HostsGuard >>>", BLOCK_END = "# <<< HostsGuard <<<";
+const PASS_FILE = path.join(DATA_DIR, "pass.json"); // written by pass-start.ps1 (admin), removed by the guard when it expires
+const gen = () => require(path.join(ROOT, "generate.js"));
+const { kindOf } = require("./pass.js");
+const pass = require("./pass.js").create(ROOT, () => gen().passSettings(readConfig()).graceMinutes);
 
 // ---------- config ----------------------------------------------------------
 const readConfig = () => JSON.parse(fs.readFileSync(CONFIG, "utf8"));
 function studyView() {
   let cfg;
-  try { cfg = readConfig(); } catch (e) { return { enabled: false, playlists: {}, channels: {} }; }
+  try { cfg = readConfig(); } catch (e) { return { enabled: false, playlists: {}, channels: {}, videos: {} }; }
   const s = cfg.study || {};
-  const playlists = {}, channels = {};
+  const playlists = {}, channels = {}, videos = {};
   (s.playlists || []).forEach((p) => { playlists[p.id] = p.title || "Playlist"; });
+  (s.videos || []).forEach((v) => { videos[v.id] = v.title || "Video"; });
   (s.channels || []).forEach((c) => {
     channels["UU" + c.channelId.slice(2)] = { name: c.name || "Channel", handle: c.handle || "", courses: c.courses || [] };
   });
-  return { enabled: !!s.enabled, playlists, channels };
+  return { enabled: !!s.enabled, playlists, channels, videos };
 }
 
 // ---------- title cache -----------------------------------------------------
@@ -250,10 +255,65 @@ async function guardStatus() {
   return g;
 }
 
+// ---------- break pass ------------------------------------------------------
+// Site groups the balance can open: every group that has at least one enabled blocked domain.
+const groupNames = () => [...new Set((readConfig().blockedDomains || []).filter((d) => d.enabled).map((d) => d.group || "Other"))];
+function passState() {
+  try {
+    const j = JSON.parse(fs.readFileSync(PASS_FILE, "utf8")), until = Number(j.until);
+    const groups = Array.isArray(j.groups) ? j.groups.map(String) : j.groups ? [String(j.groups)] : [];
+    return { active: until > Date.now(), until, groups };
+  } catch (e) { return { active: false, until: 0, groups: [] }; }
+}
+// Starts pass-start.ps1 through the Windows administrator prompt. Resolves once the prompt was launched;
+// the pass itself is live only when pass.json appears. If the prompt is declined, onDeclined gives the code back.
+function startPass(id, minutes, groups, onDeclined, extend) {
+  return new Promise((ok, fail) => {
+    const ps1 = path.join(ROOT, "pass-start.ps1");
+    if (!fs.existsSync(ps1)) return fail(new Error("pass-start.ps1 not found"));
+    const inner = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1 + "\" -Minutes " + minutes + " -CodeId " + id + " -Groups \"" + groups.join(",") + "\"" + (extend ? " -Extend" : "");
+    const cmd = "Start-Process -FilePath powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '" + inner.replace(/'/g, "''") + "'";
+    const child = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd], { stdio: "ignore", windowsHide: true });
+    child.once("error", fail);
+    child.once("spawn", ok);
+    child.once("exit", (code) => { if (code !== 0) onDeclined(); });
+  });
+}
+
+// ---------- League of Legends match tickets ---------------------------------
+const GAME_TICKET = path.join(DATA_DIR, "game.json");          // written by game-start.ps1 (admin), used up by game-guard.ps1 (SYSTEM)
+const GAME_RESULTS = path.join(DATA_DIR, "game-results.log");  // one JSON line per finished ticket; refunds are applied from it
+const gameSettings = () => Object.assign({ enabled: true, price: 20, dailyCap: 2, armMinutes: 30 }, readConfig().game);
+const gameInstalled = () => fs.existsSync(path.join(DATA_DIR, "game-guard.ps1"));
+function gameTicket() { try { return JSON.parse(fs.readFileSync(GAME_TICKET, "utf8")); } catch (e) { return null; } }
+function gameView() {
+  const G = gameSettings();
+  try {
+    fs.readFileSync(GAME_RESULTS, "utf8").trim().split(/\r?\n/).slice(-20).forEach((l) => {
+      try { const r = JSON.parse(l); if (r.refund && r.id) pass.gameRefund(r.id, G.price); } catch (e) {}
+    });
+  } catch (e) {}
+  return { enabled: !!G.enabled, price: G.price, dailyCap: G.dailyCap, guard: gameInstalled(), ticket: gameTicket() };
+}
+function startGame(id, armMinutes) {
+  return new Promise((ok, fail) => {
+    const ps1 = path.join(ROOT, "game-start.ps1");
+    if (!fs.existsSync(ps1)) return fail(new Error("game-start.ps1 not found"));
+    const inner = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1 + "\" -CodeId " + id + " -ArmMinutes " + armMinutes;
+    const cmd = "Start-Process -FilePath powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '" + inner.replace(/'/g, "''") + "'";
+    const child = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd], { stdio: "ignore", windowsHide: true });
+    child.once("error", fail);
+    child.once("spawn", ok);
+    child.once("exit", (code) => { if (code !== 0) pass.gameRefund(id, gameSettings().price); });
+  });
+}
+
 async function api(req, res, u) {
   if (req.headers["x-manager"] !== "1") return sendJson(res, 403, { error: "missing header" });
-  if (req.method !== "GET" && req.headers.origin !== ORIGIN) return sendJson(res, 403, { error: "bad origin" });
-  const gen = () => require(path.join(ROOT, "generate.js"));
+  // The manager page and the extension popup (only for the break-pass endpoints) may write. Web pages cannot forge Origin.
+  const origin = req.headers.origin || "";
+  const fromExtension = /^chrome-extension:\/\/[a-p]{32}$/.test(origin) && u.pathname.startsWith("/api/pass/");
+  if (req.method !== "GET" && origin !== ORIGIN && !fromExtension) return sendJson(res, 403, { error: "bad origin" });
   try {
     if (u.pathname === "/api/config" && req.method === "GET") return sendJson(res, 200, readConfig());
     if (u.pathname === "/api/config" && req.method === "PUT") {
@@ -273,6 +333,7 @@ async function api(req, res, u) {
         hosts: hostsStatus(cfg),
         guard: Object.assign(await guardStatus(), { wantedMinutes: cfg.guard.intervalMinutes }),
         extension: { version: ext.version || "?", folder: path.join(ROOT, "extension") },
+        pass: Object.assign(passState(), pass.view(), { configured: pass.configured(), available: groupNames(), game: gameView() }),
         root: ROOT
       });
     }
@@ -282,9 +343,41 @@ async function api(req, res, u) {
       spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", "Start-Process -FilePath '" + bat + "' -Verb RunAs"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
       return sendJson(res, 200, { ok: true });
     }
+    if (u.pathname === "/api/pass/redeem" && req.method === "POST") {
+      const code = JSON.parse(await readBody(req)).code;
+      const r = pass.submit(code);
+      if (r.kind === "deal") return sendJson(res, 200, { ok: true, kind: "deal" });
+      return sendJson(res, 200, { ok: true, kind: "reward", added: r.minutes, balance: r.balance });
+    }
+    if (u.pathname === "/api/pass/state" && req.method === "GET")
+      return sendJson(res, 200, Object.assign(passState(), pass.view(), { configured: pass.configured(), available: groupNames(), game: gameView() }));
+    if (u.pathname === "/api/pass/spend" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req)), avail = groupNames();
+      const groups = Array.isArray(body.groups) ? [...new Set(body.groups.map(String))] : [];
+      if (!groups.length) return sendJson(res, 400, { error: "Pick at least one site group." });
+      const bad = groups.find((g) => !avail.includes(g) || !/^[\p{L}\p{N} ._-]+$/u.test(g));
+      if (bad) return sendJson(res, 400, { error: "Unknown or unsupported site group: " + bad });
+      const ps = passState(), extend = ps.active;
+      if (extend && !groups.every((g) => ps.groups.includes(g))) return sendJson(res, 409, { error: "A break pass for other sites is already running." });
+      const r = pass.spend(body.minutes);
+      try { await startPass(r.id, r.minutes, groups, () => pass.unspend(r.minutes), extend); }
+      catch (e) { pass.unspend(r.minutes); return sendJson(res, 500, { error: "Could not start the pass: " + e.message }); }
+      return sendJson(res, 200, { ok: true, minutes: r.minutes, groups, balance: r.balance });
+    }
+    if (u.pathname === "/api/pass/game-start" && req.method === "POST") {
+      const G = gameSettings();
+      if (!G.enabled) return sendJson(res, 400, { error: "The game rule is switched off." });
+      if (!gameInstalled()) return sendJson(res, 409, { error: "The game guard is not installed yet: press Apply (install.bat) once." });
+      if (gameTicket()) return sendJson(res, 409, { error: "You already have an active match ticket." });
+      const r = pass.gameSpend(G.price, G.dailyCap);
+      try { await startGame(r.id, G.armMinutes); }
+      catch (e) { pass.gameRefund(r.id, G.price); return sendJson(res, 500, { error: "Could not start: " + e.message }); }
+      setTimeout(() => { const t = gameTicket(); if (!t || t.id !== r.id) pass.gameRefund(r.id, G.price); }, 40000); // Windows never issued it: give the minutes back
+      return sendJson(res, 200, { ok: true, balance: r.balance });
+    }
     return sendJson(res, 404, { error: "unknown endpoint" });
   } catch (e) {
-    return sendJson(res, 400, { error: e.message });
+    return sendJson(res, e.status || 400, { error: e.message });
   }
 }
 
@@ -292,6 +385,7 @@ async function api(req, res, u) {
 http.createServer(async (req, res) => {
   if (req.headers.host !== HOST_HEADER) { res.writeHead(403); return res.end("bad host"); }
   const u = new URL(req.url, ORIGIN);
+  if (u.pathname === "/pass-state") return sendJson(res, 200, passState()); // read by the extension's background script
   if (u.pathname.startsWith("/api/")) return api(req, res, u);
   if (u.pathname === "/admin") {
     try {
@@ -305,6 +399,7 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
     return res.end(await getTitle(id));
   }
+  if (u.pathname === "/search") { const S = studyView(); return require("./search.js").handle(u, res, CSS, S.enabled, S.videos); }
   const cfg = resolve(u.searchParams.get("list") || "", u.searchParams.get("ch") || "", u.searchParams.get("v") || "");
   if (cfg) {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });

@@ -27,8 +27,7 @@ if ($IntervalMinutes -le 0) { $IntervalMinutes = 2 }
 
 # --- read the domain list ---------------------------------------------------
 $listFile = Join-Path $root 'blocked-domains.txt'
-$domains = @(Get-Content $listFile | ForEach-Object { $_.Trim() } |
-             Where-Object { $_ -and -not $_.StartsWith('#') })
+$domains = Read-DomainList $listFile
 if ($domains.Count -eq 0) { throw "blocked-domains.txt has no domains." }
 
 # --- stop the guard first, so it cannot undo our own edit --------------------
@@ -36,19 +35,15 @@ Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false -ErrorAction
 
 # --- write the managed block -------------------------------------------------
 $lines = Get-HostsWithoutBlock
-$lines.Add('')
-$lines.Add($script:BlockBegin)
-foreach ($d in $domains) {
-    $lines.Add("0.0.0.0 $d")
-    $lines.Add(":: $d")
-}
-$lines.Add($script:BlockEnd)
+Add-HostsBlock $lines $domains
 Write-Hosts $lines
 ipconfig /flushdns | Out-Null
 Write-Host "[1/4] Blocked $($domains.Count) domains in the hosts file."
 
 # --- data folder, baseline, guard script ------------------------------------
 New-Item -ItemType Directory -Force $script:DataDir | Out-Null
+# Applying always restores the full block, so it also ends a running break pass.
+Remove-Item (Join-Path $script:DataDir 'pass.json'), (Join-Path $script:DataDir 'hosts.blocked') -Force -ErrorAction SilentlyContinue
 Invoke-Retry { Copy-Item $script:HostsPath (Join-Path $script:DataDir 'hosts.good') -Force } | Out-Null
 Copy-Item (Join-Path $root 'guard.ps1') (Join-Path $script:DataDir 'guard.ps1') -Force
 
@@ -83,6 +78,19 @@ Register-ScheduledTask -TaskName $script:TaskName -Action $action -Trigger $repe
 Start-ScheduledTask -TaskName $script:TaskName
 Write-Host "[4/4] Scheduled task '$script:TaskName' registered (every $IntervalMinutes min and at startup)."
 
+# --- game guard: League of Legends only runs on a paid match ticket (SYSTEM, runs all the time) ---------
+Copy-Item (Join-Path $root 'game-guard.ps1') (Join-Path $script:DataDir 'game-guard.ps1') -Force
+Unregister-ScheduledTask -TaskName 'GameGuard' -Confirm:$false -ErrorAction SilentlyContinue
+$ggAct = New-ScheduledTaskAction -Execute 'powershell.exe' `
+         -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $script:DataDir 'game-guard.ps1')`""
+$ggRep = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650)
+$ggSet = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+         -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'GameGuard' -Action $ggAct -Trigger $ggRep, (New-ScheduledTaskTrigger -AtStartup) `
+    -Principal $who -Settings $ggSet -Force | Out-Null
+Start-ScheduledTask -TaskName 'GameGuard'
+Write-Host "[+] Game guard registered: the League client closes unless a match was paid for."
+
 # --- study player: local page for the allowlisted YouTube study playlists ----
 $spSrc = Join-Path $root 'study-player'
 $spDst = Join-Path $script:DataDir 'study-player'
@@ -91,8 +99,9 @@ if ((Test-Path $spSrc) -and $node) {
     if (Test-Path $spDst) { Remove-Item $spDst -Recurse -Force }
     Copy-Item $spSrc $spDst -Recurse -Force
     $me    = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $spAct = New-ScheduledTaskAction -Execute 'powershell.exe' `
-             -Argument "-NoProfile -WindowStyle Hidden -Command `"& '$node' '$spDst\server.js' '$root\config.json' '$root'`""
+    # conhost --headless: with Windows Terminal as the default terminal, -WindowStyle Hidden still opens a window.
+    $spAct = New-ScheduledTaskAction -Execute 'conhost.exe' `
+             -Argument "--headless powershell.exe -NoProfile -WindowStyle Hidden -Command `"& '$node' '$spDst\server.js' '$root\config.json' '$root'`""
     $spTrg = New-ScheduledTaskTrigger -AtLogOn -User $me
     $spPri = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
     $spSet = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `

@@ -66,6 +66,43 @@ function vStatus(m){
   m.appendChild(h("h2",0,"Overview"));m.appendChild(h("p",{class:"sub"},"Everything you changed here is saved to config.json. Windows-level changes (hosts file, guard) need your admin approval."));
   if(!status){m.appendChild(h("p",0,"Loading status..."));return;}
   var hs=status.hosts,g=status.guard,ex=status.extension;
+  var ps=status.pass,hm=function(t){return new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});};
+  var pc=h("div",{class:"card"},h("h3",0,"Break pass ",h("span",{class:"tag "+(ps.active?"ok":ps.locked?"bad":"")},ps.active?"open":ps.locked?"locked today":"closed")));
+  if(ps.active){
+    pc.appendChild(h("p",0,"YouTube is open until "+hm(ps.until)+" ("+Math.max(0,Math.ceil((ps.until-Date.now())/60000))+" min left). The block comes back by itself, even if this window is closed. Apply ends the pass early."));
+  }else if(!ps.configured){
+    pc.appendChild(h("p",{class:"hint"},"Not set up. Put the pass secret in a file named pass.secret in the project folder ("+status.root+")."));
+  }else if(ps.locked){
+    pc.appendChild(h("p",{class:"bad"},"A deal deadline was missed, so YouTube stays closed for the rest of today, whatever else gets done. Codes work again tomorrow."));
+  }else{
+    if(ps.deal){
+      var left=Math.ceil((ps.deal.deadline-Date.now())/60000);
+      pc.appendChild(h("p",0,"Deal "+ps.deal.n+": finish by "+hm(ps.deal.deadline)+" ("+(left>0?left+" min left":"deadline passed")+") and earn "+ps.deal.minutes+" min of YouTube. "+
+        "Enter the reward code before "+hm(ps.deal.deadline+ps.graceMinutes*60000)+". Miss it and YouTube is closed for the rest of today."));
+    }
+    var ci=h("input",{type:"text",placeholder:ps.deal?"Reward code (R...)":"Deal code (D...)",maxlength:"30",style:"max-width:260px;font-family:Consolas,monospace;text-transform:uppercase"});
+    var go=function(){var code=ci.value.trim();if(!code){toast("Type the code");return;}
+      api("POST","/api/pass/redeem",{code:code}).then(function(r){ci.value="";
+        if(r.kind==="deal"){toast("Deal registered. The clock is running.");return refreshStatus().then(draw);}
+        toast("+"+r.added+" min added to your balance. Balance: "+r.balance+" min.",6000);return refreshStatus().then(draw);})
+       .catch(function(e){toast(e.message,6000);});};
+    ci.onkeydown=function(e){if(e.key==="Enter")go();};
+    pc.appendChild(h("div",{class:"row"},ci,h("button",{class:"pri",onclick:go},ps.deal?"Claim reward":"Register deal")));
+    pc.appendChild(h("p",{class:"hint"},ps.deal?"Each code works once, and only on the day it was issued. Windows asks for your approval before the hosts file changes.":"A deal code sets the task deadline and the reward. It starts the clock."));
+  }
+  if(ps.configured&&!ps.active&&!ps.locked){
+    var bi=h("input",{type:"number",min:"1",max:"240",value:String(Math.min(ps.balance||0,240)||""),style:"max-width:90px"});
+    var gsel=(ps.available||[]).map(function(g){var cb=h("input",{type:"checkbox"});cb.checked=(g==="YouTube");return {g:g,cb:cb};});
+    var sp=function(){var gs=gsel.filter(function(x){return x.cb.checked;}).map(function(x){return x.g;});if(!gs.length){toast("Pick at least one site group.");return;}
+      api("POST","/api/pass/spend",{minutes:+bi.value,groups:gs}).then(function(){
+      toast("Waiting for the Windows approval prompt...",8000);
+      var n=0,iv=setInterval(function(){refreshStatus().then(function(){if(status.pass.active){clearInterval(iv);toast("Break pass started.");draw();}else if(++n>15){clearInterval(iv);toast("The pass did not start. If you declined the prompt, your minutes were returned.",8000);refreshStatus().then(draw);}});},3000);})
+      .catch(function(e){toast(e.message,6000);});};
+    var sb=h("button",{class:"pri",onclick:sp},"Use minutes");sb.disabled=!((ps.balance||0)+(ps.debtLimit||0)>0);
+    pc.appendChild(h("div",{class:"row"},h("span",0,"Balance: "+(ps.balance||0)+" min "),bi,sb));
+    pc.appendChild(h("div",{class:"row"},h("span",0,"Open: "),...gsel.map(function(x){return h("label",{style:"margin-right:10px"},x.cb," "+x.g);})));
+  }
+  m.appendChild(pc);
   var hostsCard=h("div",{class:"card"},h("h3",0,"Hosts file ",h("span",{class:"tag "+(hs.inSync?"ok":"warn")},hs.known?(hs.inSync?"in sync":"changes pending"):"unreadable")));
   if(hs.known&&!hs.inSync){
     if(!hs.blockPresent)hostsCard.appendChild(h("p",0,"The HostsGuard block is not in the hosts file yet."));

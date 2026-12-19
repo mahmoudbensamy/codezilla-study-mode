@@ -1,7 +1,22 @@
 # Personal settings and generated output (rebuilt by `node generate.js` from config.json)
 config.json
 config.json.bak
-blocked-domains.txt
+blocked-domains*.txt
 extension/
 backup-before-gui/
 *.log
+pass.secret
+pass-state.json
+
+# Local backups and one-off personal scripts
+*.before-*
+*.bak*
+config.backup*.json
+pass-state*.json
+restore.out
+add-*.js
+roadmap-allow.json
+review-links.txt
+yt-lang-check.js
+restore.cmd
+restore.ps1

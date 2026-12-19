@@ -1,6 +1,7 @@
 {
   "guard": { "intervalMinutes": 5 },
   "extension": { "name": "Distraction Redirects", "version": 1 },
+  "pass": { "groups": ["YouTube"], "redirects": ["youtube"], "graceMinutes": 10 },
   "blockedDomains": [
     { "domain": "youtube.com", "group": "YouTube", "enabled": true },
     { "domain": "www.youtube.com", "group": "YouTube", "enabled": true },
@@ -16,6 +17,7 @@
       "enabled": true
     }
   ],
+  "game": { "enabled": true, "price": 10, "dailyCap": 2, "armMinutes": 30 },
   "study": {
     "enabled": true,
     "embedExemptSites": [],
